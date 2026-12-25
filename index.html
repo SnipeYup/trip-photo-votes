@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><title>Trip photo votes</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src blob:;connect-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src blob:;connect-src 'self' https://docs.google.com">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff8ec,#122a33);--ink:light-dark(#173640,#fdf3e1);--dim:light-dark(#4f6970,#b5c7cb);--blue:#1f6f8b;--yes:#1d7a4c;--no:#b8402f;--sun:#f4b731}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -25,18 +25,16 @@ input{width:100%;min-height:56px;border:2px solid var(--blue);border-radius:14px
 #row{display:grid;grid-template-columns:1fr auto 1fr;gap:10px}
 #yes{background:var(--yes)}#no{background:var(--no)}#yes,#no{font-size:22px;min-height:68px}
 .was{outline:4px solid var(--sun)}
-textarea{width:100%;height:110px;font:14px/1.4 ui-monospace,monospace;border-radius:12px;padding:10px;background:transparent;color:inherit;border:2px solid var(--dim)}
 #note{color:var(--dim)}
 </style></head><body>
 <main id="hello" class="page"><h1>Which trip photos do you like?</h1><p id="intro">Opening the photos…</p>
 <form id="form" hidden><label for="name">Your name</label><input id="name" maxlength="30" autocomplete="given-name" required><p style="height:14px"></p><button style="width:100%">Start</button></form></main>
 <main id="vote" hidden><div id="top"><span id="count"></span><div id="track" role="progressbar" aria-label="Photos voted on" aria-valuemin="0" aria-valuemax="100"><div id="fill"></div></div><span id="pct"></span><button id="finish">Finish</button></div>
 <div id="stage"></div><div id="row"><button id="no">No</button><button id="back" class="plain">Back</button><button id="yes">Yes</button></div></main>
-<main id="done" class="page" hidden><h1>Send your votes to Noah</h1><p id="sum"></p><button id="send">Send my votes</button><button id="copy" class="plain">Copy my votes</button>
-<p id="note" role="status">Send it to Noah or the family chat. The odd letters at the end are your votes.</p><textarea id="text" readonly aria-label="Your votes"></textarea><button id="more" class="plain"></button></main>
+<main id="done" class="page" hidden><h1 id="thanks"></h1><p id="sum"></p><p id="note" role="status"></p><button id="more"></button></main>
 <script>
 const $=s=>document.querySelector(s),key64=location.hash.slice(1);
-let key,set,P=[],votes={},at=0,name='',urls=new Map(),turn=0;
+let key,set,form,phone,dirty=false,sending=false,sentAt=0,timer,P=[],votes={},at=0,name='',urls=new Map(),turn=0;
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 const un64=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 const to64=b=>btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -51,21 +49,26 @@ async function draw(){show('vote');const done=n(),pct=Math.floor(done/P.length*1
  try{const u=await photo(at);clearTimeout(wait);if(me!==turn)return;const m=new Image;m.src=u;m.alt=`Photo ${at+1} of ${P.length}`;m.draggable=false;$('#stage').replaceChildren(m)}
  catch{clearTimeout(wait);if(me!==turn)return;const b=document.createElement('button');b.textContent='This photo did not load. Try again';b.onclick=draw;$('#stage').replaceChildren(b);return}
  for(let k=1;k<4;k++)photo(at+k)?.catch(()=>{});tidy()}
-function choose(c){votes[P[at].id]=c;store.set('votes',JSON.stringify(votes));if(at<P.length-1){at++;draw()}else finish()}
-function finish(){const y=P.filter(p=>votes[p.id]==='yes').length,d=n(),bits=new Uint8Array(Math.ceil(P.length/4));P.forEach((p,i)=>{bits[i>>2]|=({yes:1,no:2}[votes[p.id]]||0)<<(i%4*2)});
- $('#text').value=`${name}'s trip photo votes: ${y} yes, ${d-y} no\nTV1.${set}.${to64(bits)}.${to64(new TextEncoder().encode(name))}`;
- $('#sum').textContent=d<P.length?`You voted on ${d} of ${P.length} photos. That's fine, you can send what you have.`:`You voted on all ${P.length} photos. Thank you!`;
- $('#more').textContent=d<P.length?'Keep voting':'Look through them again';$('#send').disabled=$('#copy').disabled=!d;$('#send').hidden=!navigator.share;show('done')}
+function choose(c){votes[P[at].id]=c;store.set('votes',JSON.stringify(votes));changed();if(at<P.length-1){at++;draw()}else finish()}
+function changed(){dirty=true;store.set('unsent','1');clearTimeout(timer);timer=setTimeout(save,Math.max(3000,15000-(Date.now()-sentAt)))}
+// Each save holds all of this phone's votes, so a missed one is covered by the next.
+async function save(){if(!dirty||sending||!name)return;sending=true;dirty=false;sentAt=Date.now();clearTimeout(timer);
+ try{const bits=new Uint8Array(Math.ceil(P.length/4));P.forEach((p,i)=>{bits[i>>2]|=({yes:1,no:2}[votes[p.id]]||0)<<(i%4*2)});
+  const te=new TextEncoder,iv=crypto.getRandomValues(new Uint8Array(12)),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,te.encode(`TV1.${set}.${to64(bits)}.${to64(te.encode(name+'\n'+phone))}`))),all=new Uint8Array(12+ct.length);
+  all.set(iv);all.set(ct,12);await fetch(form.url,{method:'POST',mode:'no-cors',keepalive:true,credentials:'omit',body:new URLSearchParams({[form.entry]:to64(all)})});if(!dirty)store.set('unsent','')}
+ catch{dirty=true;clearTimeout(timer);timer=setTimeout(save,10000)}sending=false;note()}
+function note(){$('#note').textContent=dirty?'Your last votes are not saved yet. Keep this page open, it will keep trying.':sending?'Saving…':'Your votes are saved. You can close this page.'}
+function finish(){const d=n();$('#thanks').textContent=d<P.length?`${d} of ${P.length} done`:'All done, thank you!';$('#sum').textContent=d<P.length?'You can stop here, or come back to this link on the same phone and carry on.':'Noah can see your votes now.';
+ $('#more').textContent=d<P.length?'Keep voting':'Look through them again';show('done');save();note()}
+addEventListener('visibilitychange',()=>{if(document.hidden)save()});addEventListener('online',save);
 $('#yes').onclick=()=>choose('yes');$('#no').onclick=()=>choose('no');$('#back').onclick=()=>{if(at){at--;draw()}};$('#finish').onclick=finish;
 $('#more').onclick=()=>{const k=P.findIndex(p=>!votes[p.id]);at=k<0?0:k;draw()};
-$('#send').onclick=()=>navigator.share({text:$('#text').value}).catch(e=>{if(e.name!=='AbortError')$('#note').textContent='Sending did not open. Tap Copy my votes, then paste it in the chat.'});
-$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#text').value)}catch{$('#text').select();document.execCommand('copy')}$('#note').textContent='Copied. Now paste it in the chat to Noah.'};
-$('#form').onsubmit=e=>{e.preventDefault();name=$('#name').value.trim();if(!name)return;store.set('name',name);$('#name').blur();$('#more').onclick()};
+$('#form').onsubmit=e=>{e.preventDefault();name=$('#name').value.trim();if(!name)return;if(name!==store.get('name'))dirty=n()>0;store.set('name',name);if(store.get('unsent'))dirty=true;save();$('#name').blur();$('#more').onclick()};
 addEventListener('keydown',e=>{if($('#vote').hidden||e.repeat)return;const f={ArrowRight:'#yes',ArrowLeft:'#no',ArrowUp:'#back'}[e.key];if(f){e.preventDefault();$(f).click()}});
 let x=null,y0=0;$('#stage').onpointerdown=e=>{x=e.isPrimary?e.clientX:null;y0=e.clientY};
 $('#stage').onpointerup=e=>{if(x===null)return;const d=e.clientX-x,v=e.clientY-y0;x=null;if(Math.abs(d)>70&&Math.abs(d)>2*Math.abs(v))choose(d>0?'yes':'no')};$('#stage').onpointercancel=()=>{x=null};
-(async()=>{try{if(!key64)throw Error('key');key=await crypto.subtle.importKey('raw',un64(key64),'AES-GCM',false,['decrypt']);const d=JSON.parse(new TextDecoder().decode(await open('index.bin')));set=d.set;P=d.photos;
+(async()=>{try{if(!key64)throw Error('key');key=await crypto.subtle.importKey('raw',un64(key64),'AES-GCM',false,['decrypt','encrypt']);const d=JSON.parse(new TextDecoder().decode(await open('index.bin')));set=d.set;P=d.photos;form=d.form;phone=store.get('phone')||Math.random().toString(36).slice(2,8);store.set('phone',phone);
  try{votes=JSON.parse(store.get('votes'))||{}}catch{}$('#name').value=store.get('name')||'';
- $('#intro').textContent=`There are ${P.length}. Tap Yes or No, or swipe right for yes and left for no. Stop whenever you like: your votes stay on this phone.`;$('#form').hidden=false}
+ $('#intro').textContent=`There are ${P.length}. Tap Yes or No, or swipe right for yes and left for no. Stop whenever you like: your votes save by themselves.`;$('#form').hidden=false}
  catch(e){$('#intro').textContent=e.message==='load'?'The photos did not load. Check your internet and open the link again.':'This link is not complete. Ask Noah to send it again, and tap the whole link.'}})();
 </script></body></html>
