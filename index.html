@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trip photo votes</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src blob:;connect-src 'self'">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff8ec,#122a33);--ink:light-dark(#173640,#fdf3e1);--dim:light-dark(#4f6970,#b5c7cb);--blue:#1f6f8b;--yes:#1d7a4c;--no:#b8402f;--sun:#f4b731}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.45 system-ui,sans-serif;overscroll-behavior:none}
+button,input{font:inherit}
+button{border:0;border-radius:14px;min-height:56px;padding:10px 20px;font-weight:650;cursor:pointer;color:#fff;background:var(--blue);touch-action:manipulation}
+button:disabled{opacity:.45}:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+.page{min-height:100%;max-width:560px;margin:auto;padding:max(28px,env(safe-area-inset-top)) 20px max(28px,env(safe-area-inset-bottom));display:flex;flex-direction:column;justify-content:center;gap:18px}
+h1{font-size:34px;line-height:1.1;margin:0;text-wrap:balance}p{margin:0}
+label{font-weight:650}
+input{width:100%;min-height:56px;border:2px solid var(--blue);border-radius:14px;padding:10px 16px;background:transparent;color:inherit}
+.plain{background:transparent;color:var(--ink);border:2px solid currentColor}
+#vote{height:100dvh;display:flex;flex-direction:column;padding:max(8px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));gap:8px}
+#top{display:flex;gap:10px;align-items:center;font-variant-numeric:tabular-nums;font-size:16px}
+#track{flex:1;height:10px;border-radius:5px;background:light-dark(#e7dcc6,#284650);overflow:hidden}#fill{height:100%;width:0;background:var(--sun)}
+#top button{min-height:44px;padding:6px 14px;font-size:16px}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:pan-y pinch-zoom;overflow:hidden}
+#stage img{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px;user-select:none;-webkit-user-drag:none}
+#row{display:grid;grid-template-columns:1fr auto 1fr;gap:10px}
+#yes{background:var(--yes)}#no{background:var(--no)}#yes,#no{font-size:22px;min-height:68px}
+.was{outline:4px solid var(--sun)}
+textarea{width:100%;height:110px;font:14px/1.4 ui-monospace,monospace;border-radius:12px;padding:10px;background:transparent;color:inherit;border:2px solid var(--dim)}
+#note{color:var(--dim)}
+</style></head><body>
+<main id="hello" class="page"><h1>Which trip photos do you like?</h1><p id="intro">Opening the photos…</p>
+<form id="form" hidden><label for="name">Your name</label><input id="name" maxlength="30" autocomplete="given-name" required><p style="height:14px"></p><button style="width:100%">Start</button></form></main>
+<main id="vote" hidden><div id="top"><span id="count"></span><div id="track" role="progressbar" aria-label="Photos voted on" aria-valuemin="0" aria-valuemax="100"><div id="fill"></div></div><span id="pct"></span><button id="finish">Finish</button></div>
+<div id="stage"></div><div id="row"><button id="no">No</button><button id="back" class="plain">Back</button><button id="yes">Yes</button></div></main>
+<main id="done" class="page" hidden><h1>Send your votes to Noah</h1><p id="sum"></p><button id="send">Send my votes</button><button id="copy" class="plain">Copy my votes</button>
+<p id="note" role="status">Send it to Noah or the family chat. The odd letters at the end are your votes.</p><textarea id="text" readonly aria-label="Your votes"></textarea><button id="more" class="plain"></button></main>
+<script>
+const $=s=>document.querySelector(s),key64=location.hash.slice(1);
+let key,set,P=[],votes={},at=0,name='',urls=new Map(),turn=0;
+const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+const un64=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+const to64=b=>btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function open(path){const r=await fetch(path);if(!r.ok)throw Error('load');const b=new Uint8Array(await r.arrayBuffer());return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12))}
+function show(id){for(const x of['hello','vote','done'])$('#'+x).hidden=x!==id}
+function photo(i){if(!P[i])return;if(!urls.has(i))urls.set(i,open(`p/${P[i].f}.bin`).then(b=>URL.createObjectURL(new Blob([b],{type:'image/jpeg'}))).catch(e=>{urls.delete(i);throw e}));return urls.get(i)}
+function tidy(){for(const[i,p]of urls)if(Math.abs(i-at)>6){urls.delete(i);p.then(URL.revokeObjectURL,()=>{})}}
+const n=()=>P.filter(p=>votes[p.id]).length;
+async function draw(){show('vote');const done=n(),pct=Math.floor(done/P.length*100);$('#count').textContent=`${done} / ${P.length}`;$('#pct').textContent=pct+'%';$('#fill').style.width=pct+'%';$('#track').setAttribute('aria-valuenow',pct);
+ $('#back').disabled=!at;for(const c of['yes','no'])$('#'+c).classList.toggle('was',votes[P[at].id]===c);
+ const me=++turn,wait=setTimeout(()=>{if(me===turn)$('#stage').textContent='Loading…'},300);
+ try{const u=await photo(at);clearTimeout(wait);if(me!==turn)return;const m=new Image;m.src=u;m.alt=`Photo ${at+1} of ${P.length}`;m.draggable=false;$('#stage').replaceChildren(m)}
+ catch{clearTimeout(wait);if(me!==turn)return;const b=document.createElement('button');b.textContent='This photo did not load. Try again';b.onclick=draw;$('#stage').replaceChildren(b);return}
+ for(let k=1;k<4;k++)photo(at+k)?.catch(()=>{});tidy()}
+function choose(c){votes[P[at].id]=c;store.set('votes',JSON.stringify(votes));if(at<P.length-1){at++;draw()}else finish()}
+function finish(){const y=P.filter(p=>votes[p.id]==='yes').length,d=n(),bits=new Uint8Array(Math.ceil(P.length/4));P.forEach((p,i)=>{bits[i>>2]|=({yes:1,no:2}[votes[p.id]]||0)<<(i%4*2)});
+ $('#text').value=`${name}'s trip photo votes: ${y} yes, ${d-y} no\nTV1.${set}.${to64(bits)}.${to64(new TextEncoder().encode(name))}`;
+ $('#sum').textContent=d<P.length?`You voted on ${d} of ${P.length} photos. That's fine, you can send what you have.`:`You voted on all ${P.length} photos. Thank you!`;
+ $('#more').textContent=d<P.length?'Keep voting':'Look through them again';$('#send').disabled=$('#copy').disabled=!d;$('#send').hidden=!navigator.share;show('done')}
+$('#yes').onclick=()=>choose('yes');$('#no').onclick=()=>choose('no');$('#back').onclick=()=>{if(at){at--;draw()}};$('#finish').onclick=finish;
+$('#more').onclick=()=>{const k=P.findIndex(p=>!votes[p.id]);at=k<0?0:k;draw()};
+$('#send').onclick=()=>navigator.share({text:$('#text').value}).catch(e=>{if(e.name!=='AbortError')$('#note').textContent='Sending did not open. Tap Copy my votes, then paste it in the chat.'});
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#text').value)}catch{$('#text').select();document.execCommand('copy')}$('#note').textContent='Copied. Now paste it in the chat to Noah.'};
+$('#form').onsubmit=e=>{e.preventDefault();name=$('#name').value.trim();if(!name)return;store.set('name',name);$('#name').blur();$('#more').onclick()};
+addEventListener('keydown',e=>{if($('#vote').hidden||e.repeat)return;const f={ArrowRight:'#yes',ArrowLeft:'#no',ArrowUp:'#back'}[e.key];if(f){e.preventDefault();$(f).click()}});
+let x=null,y0=0;$('#stage').onpointerdown=e=>{x=e.isPrimary?e.clientX:null;y0=e.clientY};
+$('#stage').onpointerup=e=>{if(x===null)return;const d=e.clientX-x,v=e.clientY-y0;x=null;if(Math.abs(d)>70&&Math.abs(d)>2*Math.abs(v))choose(d>0?'yes':'no')};$('#stage').onpointercancel=()=>{x=null};
+(async()=>{try{if(!key64)throw Error('key');key=await crypto.subtle.importKey('raw',un64(key64),'AES-GCM',false,['decrypt']);const d=JSON.parse(new TextDecoder().decode(await open('index.bin')));set=d.set;P=d.photos;
+ try{votes=JSON.parse(store.get('votes'))||{}}catch{}$('#name').value=store.get('name')||'';
+ $('#intro').textContent=`There are ${P.length}. Tap Yes or No, or swipe right for yes and left for no. Stop whenever you like: your votes stay on this phone.`;$('#form').hidden=false}
+ catch(e){$('#intro').textContent=e.message==='load'?'The photos did not load. Check your internet and open the link again.':'This link is not complete. Ask Noah to send it again, and tap the whole link.'}})();
+</script></body></html>
